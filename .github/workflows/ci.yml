@@ -34,4 +34,4 @@ jobs:
         run: npm ci
       - name: Lint & Typecheck
         working-directory: frontend
-        run: npm run lint && npx tsc --noEmit
+        run: npm run lint && npx next typegen && npx tsc --noEmit
