@@ -121,3 +121,15 @@ export async function updateIncidentStatus(
   });
   if (!res.ok) throw new Error("Failed to update incident (sign in required)");
 }
+export interface TopErrorItem {
+  message: string;
+  occurrences: number;
+}
+
+export async function fetchTopErrors(limit = 5): Promise<TopErrorItem[]> {
+  const res = await fetch(`${API_BASE}/analytics/top-errors?limit=${limit}`, {
+    cache: "no-store",
+  });
+  if (!res.ok) throw new Error("Failed to fetch top errors");
+  return res.json();
+}
