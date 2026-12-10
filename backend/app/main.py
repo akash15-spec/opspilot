@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 
 from fastapi import Depends, FastAPI, HTTPException, Query, status
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import func, text
+from sqlalchemy import desc, func, text
 from sqlalchemy.orm import Session
 
 from app.core.database import engine, get_db
@@ -173,3 +173,16 @@ def get_analytics(db: Session = Depends(get_db)):
     counts = {level: count for level, count in rows}
     open_incidents = db.query(Incident).filter(Incident.status != "RESOLVED").count()
     return {"logs_by_level": counts, "open_incidents": open_incidents}
+
+
+@app.get("/analytics/top-errors")
+def get_top_errors(limit: int = Query(5, ge=1, le=20), db: Session = Depends(get_db)):
+    rows = (
+        db.query(LogEntry.message, func.count(LogEntry.log_id).label("occurrences"))
+        .filter(LogEntry.level.in_(["ERROR", "FATAL"]))
+        .group_by(LogEntry.message)
+        .order_by(desc("occurrences"))
+        .limit(limit)
+        .all()
+    )
+    return [{"message": msg, "occurrences": count} for msg, count in rows]
