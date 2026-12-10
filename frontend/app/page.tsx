@@ -7,10 +7,12 @@ import {
   ImportResult,
   IncidentItem,
   LogItem,
+  TopErrorItem,
   fetchAnalytics,
   fetchApplications,
   fetchIncidents,
   fetchLogs,
+  fetchTopErrors,
   loginUser,
   updateIncidentStatus,
   uploadLogBatch,
@@ -33,6 +35,7 @@ const STATUS_STYLES: Record<string, string> = {
 
 export default function DashboardPage() {
   const [analytics, setAnalytics] = useState<AnalyticsResponse | null>(null);
+  const [topErrors, setTopErrors] = useState<TopErrorItem[]>([]);
   const [applications, setApplications] = useState<ApplicationItem[]>([]);
   const [incidents, setIncidents] = useState<IncidentItem[]>([]);
   const [logs, setLogs] = useState<LogItem[]>([]);
@@ -59,17 +62,19 @@ export default function DashboardPage() {
 
     async function fetchAll() {
       try {
-        const [analyticsData, appsData, incidentsData, logsData] = await Promise.all([
-          fetchAnalytics(),
-          fetchApplications(),
-          fetchIncidents(),
-          fetchLogs({
-            level: levelFilter,
-            search: searchQuery,
-            limit: PAGE_SIZE,
-            offset: page * PAGE_SIZE,
-          }),
-        ]);
+        const [analyticsData, appsData, incidentsData, logsData, topErrorsData] =
+          await Promise.all([
+            fetchAnalytics(),
+            fetchApplications(),
+            fetchIncidents(),
+            fetchLogs({
+              level: levelFilter,
+              search: searchQuery,
+              limit: PAGE_SIZE,
+              offset: page * PAGE_SIZE,
+            }),
+            fetchTopErrors(5),
+          ]);
         if (cancelled) return;
         setErrorMsg(null);
         setAnalytics(analyticsData);
@@ -78,6 +83,7 @@ export default function DashboardPage() {
         setIncidents(incidentsData);
         setLogs(logsData.items);
         setTotalLogs(logsData.total);
+        setTopErrors(topErrorsData);
       } catch (err) {
         if (cancelled) return;
         setErrorMsg(err instanceof Error ? err.message : "Failed to connect to OpsPilot API");
@@ -231,6 +237,52 @@ export default function DashboardPage() {
               {analytics?.open_incidents ?? 0}
             </p>
           </div>
+        </section>
+
+        {/* Top Recurring Errors */}
+        <section className="rounded-xl bg-slate-900 border border-slate-800 p-6 space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-lg font-semibold text-white">Top Recurring Errors</h2>
+            <span className="text-xs text-slate-400">Click an error to filter Log Explorer</span>
+          </div>
+
+          {topErrors.length === 0 ? (
+            <p className="text-sm text-slate-400">No recurring errors detected.</p>
+          ) : (
+            <div className="space-y-2.5">
+              {topErrors.map((err) => {
+                const maxCount = topErrors[0]?.occurrences || 1;
+                const widthPct = Math.max(6, Math.round((err.occurrences / maxCount) * 100));
+                return (
+                  <button
+                    key={err.message}
+                    type="button"
+                    onClick={() => {
+                      setLevelFilter("ERROR");
+                      setSearchQuery(err.message);
+                      setPage(0);
+                    }}
+                    className="w-full text-left p-3 rounded-lg bg-slate-950/70 hover:bg-slate-800/60 border border-slate-800 transition space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-4">
+                      <span className="font-mono text-xs text-slate-200 truncate">
+                        {err.message}
+                      </span>
+                      <span className="shrink-0 text-xs font-semibold px-2 py-0.5 rounded bg-red-500/15 text-red-300 border border-red-500/30">
+                        {err.occurrences.toLocaleString()}x
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
+                      <div
+                        className="h-full bg-red-500/70 rounded-full"
+                        style={{ width: `${widthPct}%` }}
+                      />
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </section>
 
         {/* Log File Upload */}
