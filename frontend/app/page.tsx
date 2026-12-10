@@ -3,14 +3,20 @@
 import { useEffect, useState } from "react";
 import {
   AnalyticsResponse,
+  ApplicationItem,
+  ImportResult,
   IncidentItem,
   LogItem,
   fetchAnalytics,
+  fetchApplications,
   fetchIncidents,
   fetchLogs,
   loginUser,
   updateIncidentStatus,
+  uploadLogBatch,
 } from "@/lib/api";
+
+const PAGE_SIZE = 50;
 
 const LEVEL_STYLES: Record<string, string> = {
   INFO: "bg-blue-500/15 text-blue-300 border-blue-500/30",
@@ -27,12 +33,14 @@ const STATUS_STYLES: Record<string, string> = {
 
 export default function DashboardPage() {
   const [analytics, setAnalytics] = useState<AnalyticsResponse | null>(null);
+  const [applications, setApplications] = useState<ApplicationItem[]>([]);
   const [incidents, setIncidents] = useState<IncidentItem[]>([]);
   const [logs, setLogs] = useState<LogItem[]>([]);
   const [totalLogs, setTotalLogs] = useState(0);
 
   const [levelFilter, setLevelFilter] = useState("ALL");
   const [searchQuery, setSearchQuery] = useState("");
+  const [page, setPage] = useState(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
 
@@ -41,19 +49,32 @@ export default function DashboardPage() {
   const [password, setPassword] = useState("Password123!");
   const [authError, setAuthError] = useState<string | null>(null);
 
+  const [selectedAppId, setSelectedAppId] = useState("");
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [uploadResult, setUploadResult] = useState<ImportResult | null>(null);
+
   useEffect(() => {
     let cancelled = false;
 
     async function fetchAll() {
       try {
-        const [analyticsData, incidentsData, logsData] = await Promise.all([
+        const [analyticsData, appsData, incidentsData, logsData] = await Promise.all([
           fetchAnalytics(),
+          fetchApplications(),
           fetchIncidents(),
-          fetchLogs({ level: levelFilter, search: searchQuery, limit: 50, offset: 0 }),
+          fetchLogs({
+            level: levelFilter,
+            search: searchQuery,
+            limit: PAGE_SIZE,
+            offset: page * PAGE_SIZE,
+          }),
         ]);
         if (cancelled) return;
         setErrorMsg(null);
         setAnalytics(analyticsData);
+        setApplications(appsData);
+        setSelectedAppId((prev) => prev || appsData[0]?.application_id || "");
         setIncidents(incidentsData);
         setLogs(logsData.items);
         setTotalLogs(logsData.total);
@@ -67,7 +88,7 @@ export default function DashboardPage() {
     return () => {
       cancelled = true;
     };
-  }, [levelFilter, searchQuery, refreshTick]);
+  }, [levelFilter, searchQuery, page, refreshTick]);
 
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
@@ -77,6 +98,33 @@ export default function DashboardPage() {
       setToken(accessToken);
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : "Login failed");
+    }
+  }
+
+  async function handleUpload(e: React.FormEvent) {
+    e.preventDefault();
+    if (!token) {
+      setAuthError("Sign in above to upload log files.");
+      return;
+    }
+    if (!selectedAppId || !selectedFile) {
+      setErrorMsg("Select an application and a .log file first.");
+      return;
+    }
+
+    try {
+      setUploading(true);
+      setErrorMsg(null);
+      const text = await selectedFile.text();
+      const lines = text.split(/\r?\n/).filter((line) => line.trim().length > 0);
+      const result = await uploadLogBatch(selectedAppId, selectedFile.name, lines, token);
+      setUploadResult(result);
+      setPage(0);
+      setRefreshTick((t) => t + 1);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Upload failed");
+    } finally {
+      setUploading(false);
     }
   }
 
@@ -98,6 +146,7 @@ export default function DashboardPage() {
     : 0;
   const errorCount =
     (analytics?.logs_by_level.ERROR ?? 0) + (analytics?.logs_by_level.FATAL ?? 0);
+  const totalPages = Math.max(1, Math.ceil(totalLogs / PAGE_SIZE));
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 p-6 md:p-10">
@@ -184,6 +233,49 @@ export default function DashboardPage() {
           </div>
         </section>
 
+        {/* Log File Upload */}
+        <section className="rounded-xl bg-slate-900 border border-slate-800 p-6 space-y-4">
+          <h2 className="text-lg font-semibold text-white">Ingest Log File</h2>
+          <form onSubmit={handleUpload} className="flex flex-wrap items-center gap-3 text-sm">
+            <select
+              value={selectedAppId}
+              onChange={(e) => setSelectedAppId(e.target.value)}
+              className="px-3 py-1.5 rounded bg-slate-950 border border-slate-700 text-slate-100"
+            >
+              {applications.length === 0 && <option value="">No applications found</option>}
+              {applications.map((app) => (
+                <option key={app.application_id} value={app.application_id}>
+                  {app.name} ({app.environment})
+                </option>
+              ))}
+            </select>
+
+            <input
+              type="file"
+              accept=".log,.txt"
+              onChange={(e) => setSelectedFile(e.target.files?.[0] ?? null)}
+              className="text-slate-300 file:mr-3 file:px-3 file:py-1.5 file:rounded file:border-0 file:bg-slate-800 file:text-slate-200 hover:file:bg-slate-700"
+            />
+
+            <button
+              type="submit"
+              disabled={uploading}
+              className="px-4 py-1.5 rounded bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-medium"
+            >
+              {uploading ? "Ingesting..." : "Upload & Ingest"}
+            </button>
+          </form>
+
+          {uploadResult && (
+            <div className="p-3 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-200 text-sm">
+              Ingest complete — Accepted: <strong>{uploadResult.accepted}</strong>, Duplicates:{" "}
+              <strong>{uploadResult.duplicates}</strong>, Rejected:{" "}
+              <strong>{uploadResult.rejected}</strong>
+              {uploadResult.incident_created && " • New incident triggered!"}
+            </div>
+          )}
+        </section>
+
         {/* Incidents Panel */}
         <section className="rounded-xl bg-slate-900 border border-slate-800 p-6 space-y-4">
           <div className="flex items-center justify-between">
@@ -262,13 +354,19 @@ export default function DashboardPage() {
               <input
                 type="text"
                 value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setPage(0);
+                }}
                 placeholder="Search log messages..."
                 className="px-3 py-1.5 text-sm rounded bg-slate-950 border border-slate-700 text-slate-100 w-56"
               />
               <select
                 value={levelFilter}
-                onChange={(e) => setLevelFilter(e.target.value)}
+                onChange={(e) => {
+                  setLevelFilter(e.target.value);
+                  setPage(0);
+                }}
                 className="px-3 py-1.5 text-sm rounded bg-slate-950 border border-slate-700 text-slate-100"
               >
                 <option value="ALL">All Levels</option>
@@ -316,6 +414,29 @@ export default function DashboardPage() {
                 )}
               </tbody>
             </table>
+          </div>
+
+          {/* Pagination */}
+          <div className="flex items-center justify-between pt-2 border-t border-slate-800 text-sm">
+            <span className="text-slate-400">
+              Page {page + 1} of {totalPages}
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => setPage((p) => Math.max(0, p - 1))}
+                disabled={page === 0}
+                className="px-3 py-1 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200"
+              >
+                Previous
+              </button>
+              <button
+                onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
+                disabled={page + 1 >= totalPages}
+                className="px-3 py-1 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200"
+              >
+                Next
+              </button>
+            </div>
           </div>
         </section>
       </div>
