@@ -25,9 +25,28 @@ export interface IncidentItem {
   created_at: string;
 }
 
+export interface ApplicationItem {
+  application_id: string;
+  name: string;
+  environment: string;
+}
+
+export interface ImportResult {
+  accepted: number;
+  rejected: number;
+  duplicates: number;
+  incident_created: boolean;
+}
+
 export async function fetchAnalytics(): Promise<AnalyticsResponse> {
   const res = await fetch(`${API_BASE}/analytics`, { cache: "no-store" });
   if (!res.ok) throw new Error("Failed to fetch analytics");
+  return res.json();
+}
+
+export async function fetchApplications(): Promise<ApplicationItem[]> {
+  const res = await fetch(`${API_BASE}/applications`, { cache: "no-store" });
+  if (!res.ok) throw new Error("Failed to fetch applications");
   return res.json();
 }
 
@@ -63,6 +82,28 @@ export async function loginUser(email: string, password: string): Promise<string
   if (!res.ok) throw new Error("Invalid email or password");
   const data = await res.json();
   return data.access_token;
+}
+
+export async function uploadLogBatch(
+  applicationId: string,
+  datasetName: string,
+  lines: string[],
+  token: string
+): Promise<ImportResult> {
+  const res = await fetch(`${API_BASE}/imports`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      application_id: applicationId,
+      dataset_name: datasetName,
+      lines,
+    }),
+  });
+  if (!res.ok) throw new Error("Failed to ingest log file (sign in required)");
+  return res.json();
 }
 
 export async function updateIncidentStatus(
