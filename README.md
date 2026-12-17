@@ -4,8 +4,8 @@
 
 OpsPilot is a containerized observability platform that ingests raw production log files across multiple formats, normalizes severity levels, deduplicates repeat events, aggregates recurring errors, and automatically triggers high-severity incidents when error spikes occur.
 
-<!-- Replace with a screenshot of your live dashboard -->
-![OpsPilot Dashboard](./docs/dashboard.png)
+<img width="1065" height="837" alt="dashboard" src="https://github.com/user-attachments/assets/4e7a29f3-f252-4f08-af15-54197a19d4cd" />
+
 
 ## Live Demo
 * **Dashboard:** `http://54.91.208.44:3000`
