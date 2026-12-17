@@ -7,33 +7,71 @@ from sqlalchemy.orm import Session
 
 from app.models.models import ImportJob, Incident, LogEntry
 
-LOG_PATTERN = re.compile(r"^\[(?P<ts>[^\]]+)\]\s+\[(?P<level>\w+)\]\s+(?P<msg>.+)$")
+APACHE_RE = re.compile(r"^\[(?P<ts>[^\]]+)\]\s+\[(?P<level>\w+)\]\s+(?P<msg>.+)$")
+HDFS_RE = re.compile(r"^(?P<ts>\d{6}\s+\d{6})\s+\d+\s+(?P<level>INFO|WARN|WARNING|ERROR|FATAL|DEBUG)\s+(?P<msg>.+)$")
+JAVA_RE = re.compile(r"^(?P<ts>(?:\d{4}-\d{2}-\d{2}|\d{2}/\d{2}/\d{2})\s+\d{2}:\d{2}:\d{2})(?:[,\.]\d+)?\s+(?P<level>INFO|WARN|WARNING|ERROR|FATAL|DEBUG)\s+(?P<msg>.+)$")
+SYSLOG_RE = re.compile(r"^(?P<ts>[A-Z][a-z]{2}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2})\s+\S+\s+(?P<msg>.+)$")
+
 LEVEL_MAP = {
     "notice": "INFO",
     "info": "INFO",
+    "debug": "INFO",
     "warn": "WARN",
+    "warning": "WARN",
     "error": "ERROR",
+    "err": "ERROR",
     "crit": "FATAL",
+    "critical": "FATAL",
+    "alert": "FATAL",
+    "emerg": "FATAL",
     "fatal": "FATAL",
 }
 
 
+def _infer_syslog_level(msg: str) -> str:
+    lower = msg.lower()
+    if any(k in lower for k in ("fatal", "panic", "segfault", "out of memory")):
+        return "FATAL"
+    if any(k in lower for k in ("error", "failed", "failure", "invalid", "denied", "refused")):
+        return "ERROR"
+    if any(k in lower for k in ("warn", "timeout", "retry")):
+        return "WARN"
+    return "INFO"
+
+
 def parse_log_line(line: str, line_num: int) -> dict | None:
-    match = LOG_PATTERN.match(line.strip())
-    if not match:
+    text = line.strip()
+    if not text:
         return None
 
-    raw_level = match.group("level").lower()
-    level = LEVEL_MAP.get(raw_level, "INFO")
-    try:
-        ts = datetime.strptime(match.group("ts"), "%a %b %d %H:%M:%S %Y").replace(
-            tzinfo=timezone.utc
-        )
-    except ValueError:
-        ts = datetime.now(timezone.utc)
+    raw_ts = level = msg = None
+    ts = None
 
-    msg = match.group("msg").strip()
-    event_id = hashlib.sha256(f"{line_num}:{match.group('ts')}:{msg}".encode()).hexdigest()[:32]
+    if m := APACHE_RE.match(text):
+        raw_ts, msg = m.group("ts"), m.group("msg").strip()
+        level = LEVEL_MAP.get(m.group("level").lower(), "INFO")
+        try:
+            ts = datetime.strptime(raw_ts, "%a %b %d %H:%M:%S %Y").replace(tzinfo=timezone.utc)
+        except ValueError:
+            ts = datetime.now(timezone.utc)
+    elif m := HDFS_RE.match(text):
+        raw_ts, msg = m.group("ts"), m.group("msg").strip()
+        level = LEVEL_MAP.get(m.group("level").lower(), "INFO")
+        ts = datetime.strptime(raw_ts, "%y%m%d %H%M%S").replace(tzinfo=timezone.utc)
+    elif m := JAVA_RE.match(text):
+        raw_ts, msg = m.group("ts"), m.group("msg").strip()
+        level = LEVEL_MAP.get(m.group("level").lower(), "INFO")
+        fmt = "%Y-%m-%d %H:%M:%S" if "-" in raw_ts else "%y/%m/%d %H:%M:%S"
+        ts = datetime.strptime(raw_ts, fmt).replace(tzinfo=timezone.utc)
+    elif m := SYSLOG_RE.match(text):
+        raw_ts, msg = m.group("ts"), m.group("msg").strip()
+        level = _infer_syslog_level(msg)
+        year = datetime.now(timezone.utc).year
+        ts = datetime.strptime(f"{year} {raw_ts}", "%Y %b %d %H:%M:%S").replace(tzinfo=timezone.utc)
+    else:
+        return None
+
+    event_id = hashlib.sha256(f"{line_num}:{raw_ts}:{msg}".encode()).hexdigest()[:32]
     return {"level": level, "message": msg, "timestamp": ts, "source_event_id": event_id}
 
 

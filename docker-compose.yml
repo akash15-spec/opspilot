@@ -1,5 +1,6 @@
 services:
   db:
+    restart: unless-stopped
     image: postgres:16-alpine
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-opspilot}
@@ -16,6 +17,7 @@ services:
       retries: 5
 
   backend:
+    restart: unless-stopped
     build: ./backend
     environment:
       DATABASE_URL: postgresql+psycopg://opspilot:opspilot@db:5432/opspilot
@@ -29,17 +31,14 @@ services:
         condition: service_healthy
 
   frontend:
-    build:
-      context: ./frontend
-      args:
-        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+    restart: unless-stopped
+    build: ./frontend
     environment:
       NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
     ports:
       - "3000:3000"
     depends_on:
       - backend
-
 
 volumes:
   pgdata:
